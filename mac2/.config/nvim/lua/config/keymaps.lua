@@ -281,3 +281,19 @@ end, {
 })
 
 vim.keymap.set({ "n", "i", "v", "t" }, "<F1>", function() set_theme() end, { desc = "Toggle catppuccin light and dark" })
+
+-- :Blink flashes the current window green for a moment, to find it on a busy screen
+vim.api.nvim_create_user_command("Blink", function()
+  vim.api.nvim_set_hl(0, "BlinkFlash", { bg = "#40a02b" }) -- set here: :colorscheme (,ub) clears it
+  local win = vim.api.nvim_get_current_win()
+  local saved = vim.wo[win].winhighlight
+  local flash = "Normal:BlinkFlash,NormalNC:BlinkFlash,EndOfBuffer:BlinkFlash,SignColumn:BlinkFlash"
+  vim.wo[win].winhighlight = (saved ~= "" and saved .. "," or "") .. flash
+  vim.defer_fn(function()
+    if vim.api.nvim_win_is_valid(win) then
+      vim.wo[win].winhighlight = saved
+    end
+  end, 150)
+end, { desc = "Flash the current window green" })
+-- replaces Ctrl-Q = visual block (Ctrl-V still does it) and insert-literal (Ctrl-V too)
+vim.keymap.set({ "n", "i", "v", "t" }, "<C-q>", "<Cmd>Blink<CR>", { desc = "Flash the current window green" })

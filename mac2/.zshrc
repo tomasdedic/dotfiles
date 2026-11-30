@@ -200,3 +200,4 @@ alias ansible-lint="ansible-lint -c ~/.config/ansible-lint"
 # Trigger auto_activate_venv function on directory change
 autoload -U add-zsh-hook
 add-zsh-hook chpwd auto_activate_venv
+alias glab='HTTPS_PROXY=socks5://localhost:11080 NO_PROXY=localhost,127.0.0.1 command glab'
