@@ -1,5 +1,5 @@
 [lint]
-extend-ignore = ["C408", "I001", "UP031", "PLR0402", "SIM117"]
+extend-ignore = ["C408", "I001", "UP031", "PLR0402", "SIM117","S102","SIM115"]
 
 [lint.per-file-ignores]
 "*.ipynb" = ["F841"]

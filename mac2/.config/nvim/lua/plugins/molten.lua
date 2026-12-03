@@ -58,6 +58,8 @@ return {
       processor = "magick_cli",
       max_width = 120,
       max_height = 25,
+      -- image.nvim is here only for molten output, no images in markdown
+      integrations = { markdown = { enabled = false } },
     },
   },
 }

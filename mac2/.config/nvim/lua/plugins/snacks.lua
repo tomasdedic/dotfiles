@@ -32,7 +32,9 @@ return {
     opts = {
       -- customize for code.siemens.com
       explorer = {},
-      image = { enabled = true },
+      -- image = { enabled = true },
+      -- image = { enabled = true, doc = { inline = false } }, -- float on cursor instead of inline
+      image = { enabled = false }, -- no images in markdown (also no mermaid, no image file viewer)
       -- zoom (<leader>wm, Ctrl-x) and zen open a float. lualine skips floats when it refreshes, so the
       -- float keeps a frozen copy of the winbar. Make it an expression, evaluated on every redraw.
       zen = {
