@@ -164,16 +164,172 @@ vim.api.nvim_create_autocmd("TermRequest", {
   end,
 })
 
+-- Programs such as pi redraw their whole output when the terminal is resized (zoom, a terminal
+-- opened next to it), so the buffer gets longer or shorter and a line number then points at other
+-- text. So remember the text at the cursor and find it again afterwards. The anchor is the first
+-- line at or below the cursor with some real content (6+ non-blank characters), plus the next two.
+local function term_anchor(buf, view)
+  local lines = vim.api.nvim_buf_get_lines(buf, view.lnum - 1, view.lnum + 20, false)
+  for k, line in ipairs(lines) do
+    if #line:gsub("%s", "") >= 6 then
+      return {
+        text = { line, lines[k + 1] or "", lines[k + 2] or "" },
+        delta = k - 1, -- anchor line minus cursor line
+        row = view.lnum - view.topline, -- cursor row on screen
+        col = view.col,
+        ratio = view.lnum / vim.api.nvim_buf_line_count(buf),
+      }
+    end
+  end
+end
+
+-- cursor line for an anchor in the buffer as it is now. First the exact three lines (height
+-- change). After a width change the program wraps its lines differently, so the three lines no
+-- longer exist; then match the start of the anchor line, which still starts a screen line. With
+-- several matches, take the one nearest the same relative position in the buffer.
+local function find_anchor(buf, a)
+  local all = vim.api.nvim_buf_get_lines(buf, 0, -1, false)
+  local want = a.ratio * #all
+  local function nearest(match)
+    local best, dist
+    for i = 1, #all do
+      if match(i) then
+        local d = math.abs(i - a.delta - want)
+        if not dist or d < dist then
+          best, dist = i - a.delta, d
+        end
+      end
+    end
+    return best
+  end
+  local prefix = a.text[1]:sub(1, 30)
+  -- the anchor line can itself be the 2nd part of a wrapped line; then look for pieces of its text
+  -- anywhere in a line (start, middle, end, 16 characters each; one of them is not cut by the wrap)
+  local body = vim.trim(a.text[1])
+  local mid = math.floor(#body / 2)
+  local pieces = #body <= 16 and { body } or { body:sub(1, 16), body:sub(mid - 7, mid + 8), body:sub(-16) }
+  return nearest(function(i)
+    return all[i] == a.text[1] and (all[i + 1] or "") == a.text[2] and (all[i + 2] or "") == a.text[3]
+  end) or nearest(function(i)
+    return all[i]:sub(1, #prefix) == prefix
+  end) or nearest(function(i)
+    for _, piece in ipairs(pieces) do
+      if all[i]:find(piece, 1, true) then
+        return true
+      end
+    end
+  end)
+end
+
+-- Put a terminal window back where you were reading (st = view, at_bottom, view_last, anchor):
+--   end of output on screen -> keep it at the bottom, cursor the same distance above the end
+--   else                    -> the anchor text, at the same row on screen
+-- Nvim scrolls the window again when the resized terminal is redrawn, and that can come late (a busy
+-- TUI such as pi repaints only after it gets the resize). So hold the view for one second, and stop
+-- at the first key pressed in that window, so this never fights your own movement.
+local holds = {} -- window -> { stop = fn, cancelled = bool } of the hold running in it
+
+local function hold_view(win, buf, st)
+  if holds[win] then
+    holds[win].stop() -- a newer one replaces it
+  end
+  local view = st.view
+  vim.w[win].term_holding = true
+  local function apply()
+    vim.api.nvim_win_call(win, function()
+      local target = view
+      local height = vim.api.nvim_win_get_height(win)
+      if st.at_bottom then
+        local now_last = vim.api.nvim_buf_line_count(buf)
+        local lnum = math.max(1, now_last - (st.view_last - view.lnum))
+        target = { lnum = lnum, col = view.col, topline = math.max(1, math.min(now_last - height + 1, lnum)) }
+      elseif st.anchor then
+        local lnum = find_anchor(buf, st.anchor) or view.lnum
+        local row = st.anchor.row < height and st.anchor.row or math.floor(height / 2)
+        target = { lnum = lnum, col = st.anchor.col, topline = math.max(1, lnum - row) }
+      end
+      local now = vim.fn.winsaveview()
+      if now.lnum ~= target.lnum or now.topline ~= target.topline then
+        vim.fn.winrestview(target)
+      end
+    end)
+  end
+  local timer = assert(vim.uv.new_timer())
+  local ns ---@type integer?
+  local hold = { cancelled = false }
+  -- runs once; a timer tick queued before a newer hold replaced this one can call it again, and that
+  -- must not clear the newer hold
+  local function stop()
+    if hold.stopped then
+      return
+    end
+    hold.stopped = true
+    if not timer:is_closing() then
+      timer:stop()
+      timer:close()
+    end
+    if ns then
+      vim.on_key(nil, ns)
+      ns = nil
+    end
+    if holds[win] == hold then
+      holds[win] = nil
+      if vim.api.nvim_win_is_valid(win) then
+        vim.w[win].term_holding = nil
+      end
+    end
+  end
+  hold.stop = stop
+  holds[win] = hold
+  -- only keys you type count (not keys run by :normal or a mapping), and on_key also reports the
+  -- key that caused this (the o of ,to), so ignore the first 150 ms
+  local started = vim.uv.now()
+  ns = vim.on_key(function(_, typed)
+    if not typed or typed == "" or vim.uv.now() - started < 150 then
+      return
+    end
+    hold.cancelled = true -- at once: the stop below only runs later
+    vim.schedule(function()
+      if vim.api.nvim_get_current_win() == win then
+        stop()
+      end
+    end)
+  end)
+  local ticks = 0
+  timer:start(
+    0,
+    50,
+    vim.schedule_wrap(function()
+      ticks = ticks + 1
+      if ticks > 20 or timer:is_closing() or not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_buf(win) ~= buf then
+        return stop()
+      end
+      apply()
+    end)
+  )
+end
+
 -- A terminal window only follows new output when its cursor is on the last buffer line. The terminal
 -- cursor is usually higher (blank rows below the prompt), so leaving from terminal mode froze the view.
 -- Leaving from terminal mode now parks the cursor on the last line; leaving from terminal Normal
 -- mode keeps your position, so you can read scrollback in another window.
 -- The mode is also remembered, so coming back restores it (see WinEnter below).
+-- Snacks sometimes makes a terminal window current without autocmds for a moment (to stack a new
+-- terminal next to it) and then leaves it, which still fires WinLeave. Only a window that was
+-- really entered (WinEnter fired) counts, or such a visit from a text window, in Normal mode,
+-- would record "left in Normal mode" for a terminal you left in terminal mode.
+vim.api.nvim_create_autocmd("WinEnter", {
+  callback = function()
+    vim.w.term_entered = true
+  end,
+})
+
 vim.api.nvim_create_autocmd("WinLeave", {
   callback = function()
-    if vim.bo.buftype ~= "terminal" then
+    if vim.bo.buftype ~= "terminal" or not vim.w.term_entered then
       return
     end
+    vim.w.term_entered = nil
     local terminal_mode = vim.fn.mode() == "t"
     vim.b.term_left_normal = not terminal_mode
     if terminal_mode then
@@ -185,6 +341,7 @@ vim.api.nvim_create_autocmd("WinLeave", {
       vim.b.term_view = view
       vim.b.term_view_last = vim.api.nvim_buf_line_count(0)
       vim.b.term_at_bottom = view.topline + vim.api.nvim_win_get_height(0) - 1 >= vim.b.term_view_last
+      vim.b.term_anchor = term_anchor(0, view)
     end
   end,
 })
@@ -210,7 +367,7 @@ vim.api.nvim_create_autocmd("WinEnter", {
       and prev ~= win
       and vim.api.nvim_win_is_valid(prev)
       and vim.api.nvim_win_get_buf(prev) == ev.buf
-    local want_normal, view, at_bottom
+    local want_normal, view, at_bottom, anchor
     local last = vim.api.nvim_buf_line_count(ev.buf)
     local view_last = last -- buffer length when `view` was taken
     -- the end of the buffer was on screen (a TUI such as pi keeps its cursor well above it),
@@ -218,38 +375,36 @@ vim.api.nvim_create_autocmd("WinEnter", {
     local function bottom(v, w)
       return v.topline + vim.api.nvim_win_get_height(w) - 1 >= last
     end
-    if zoom and vim.api.nvim_win_get_config(win).relative ~= "" then
-      -- zoom in: take the view of the window below, and keep it for the way back
+    if zoom then
+      -- zoom in or out: the window we came from still shows the old layout, before the resize
       want_normal = vim.fn.mode() ~= "t"
       view = vim.api.nvim_win_call(prev, vim.fn.winsaveview)
       at_bottom = bottom(view, prev)
-      vim.w[prev].term_zoom_view = view
-    elseif zoom then
-      -- zoom out (prev is the float): its view does not fit the smaller window. If you did not move
-      -- in the zoom, go back to the view from before the zoom; else keep the line, centered.
-      want_normal = vim.fn.mode() ~= "t"
-      local zoomed = vim.api.nvim_win_call(prev, vim.fn.winsaveview)
-      local before = vim.w[win].term_zoom_view
-      vim.w[win].term_zoom_view = nil
-      if before and before.lnum == zoomed.lnum then
-        view = before
-        at_bottom = bottom(before, win)
-      else
-        view = { lnum = zoomed.lnum, col = zoomed.col, topline = math.max(1, zoomed.lnum - math.floor(vim.api.nvim_win_get_height(win) / 2)) }
-        at_bottom = bottom(zoomed, prev)
-      end
+      anchor = term_anchor(ev.buf, view)
     else
       want_normal = vim.b[ev.buf].term_left_normal == true
       view = vim.b[ev.buf].term_view or vim.fn.winsaveview()
       at_bottom = vim.b[ev.buf].term_at_bottom == true
       view_last = vim.b[ev.buf].term_view_last or last
+      anchor = vim.b[ev.buf].term_anchor
     end
 
     vim.schedule(function()
-      -- A new split first shows the current buffer and gets its own buffer after WinEnter (this is
-      -- how a second terminal opens). That is not a return to this terminal: leave it alone.
-      if not vim.api.nvim_win_is_valid(win) or vim.api.nvim_win_get_buf(win) ~= ev.buf then
+      if not vim.api.nvim_win_is_valid(win) then
         return
+      end
+      -- A new split first shows the current buffer and gets its own buffer after WinEnter: a new
+      -- terminal (nothing saved: stays in terminal mode), or one shown again next to another
+      -- terminal (restore what was saved when you left it).
+      local buf = vim.api.nvim_win_get_buf(win)
+      if buf ~= ev.buf then
+        local b = vim.b[buf]
+        if not b.snacks_terminal or not b.term_view then
+          return
+        end
+        want_normal = b.term_left_normal == true
+        view, at_bottom, anchor = b.term_view, b.term_at_bottom == true, b.term_anchor
+        view_last = b.term_view_last or vim.api.nvim_buf_line_count(buf)
       end
       vim.wo[win].winhighlight =
         "Normal:SnacksTerminalNormal,NormalFloat:SnacksTerminalNormal,Visual:SnacksTerminalVisual,CursorLine:SnacksTerminalCursorLine"
@@ -258,58 +413,87 @@ vim.api.nvim_create_autocmd("WinEnter", {
       end
       vim.cmd("stopinsert")
       -- stopinsert takes effect on the next loop pass and moves the cursor to the job cursor, so the
-      -- view is restored after it. `normal!` is not allowed in terminal mode, so use winrestview.
-      local function apply()
-        if not vim.api.nvim_win_is_valid(win) then
-          return
-        end
-        vim.api.nvim_win_call(win, function()
-          local target = view
-          if at_bottom then
-            -- keep the end of the output at the bottom of the window (it may have grown), and the
-            -- cursor the same number of lines above the end as before, not on the last line
-            local now_last = vim.api.nvim_buf_line_count(ev.buf)
-            local height = vim.api.nvim_win_get_height(win)
-            local lnum = math.max(1, now_last - (view_last - view.lnum))
-            target = { lnum = lnum, col = view.col, topline = math.max(1, math.min(now_last - height + 1, lnum)) }
-          end
-          local now = vim.fn.winsaveview()
-          if now.lnum ~= target.lnum or now.topline ~= target.topline then
-            vim.fn.winrestview(target)
-          end
-        end)
-      end
-      -- Nvim scrolls the window again when the resized terminal is redrawn, and that can come late
-      -- (a busy TUI such as pi repaints only after it gets the resize). So hold the view for one
-      -- second, and stop at the first key you press, so this never fights your own movement.
-      local timer = assert(vim.uv.new_timer())
-      local ns ---@type integer?
-      local function stop()
-        if not timer:is_closing() then
-          timer:stop()
-          timer:close()
-        end
-        if ns then
-          vim.on_key(nil, ns)
-          ns = nil
-        end
-      end
-      ns = vim.on_key(function()
-        vim.schedule(stop)
-      end)
-      local ticks = 0
-      timer:start(
-        0,
-        50,
-        vim.schedule_wrap(function()
-          ticks = ticks + 1
-          if ticks > 20 or timer:is_closing() or not vim.api.nvim_win_is_valid(win) then
-            return stop()
-          end
-          apply()
-        end)
-      )
+      -- view is restored after it
+      hold_view(win, buf, { view = view, at_bottom = at_bottom, view_last = view_last, anchor = anchor })
     end)
+  end,
+})
+
+-- Opening another terminal (or any split) resizes the terminal windows next to it. A resized
+-- terminal reflows its lines, and pi redraws everything, so a window you were reading in Normal
+-- mode loses its place. The entered window is handled on WinEnter; restore the others here, from
+-- the view saved when you last left them. Windows left in terminal mode follow the output anyway.
+--
+-- The view to restore is a snapshot per window, taken whenever you move or scroll in it in Normal
+-- mode (not on a resize). That also covers the current window, e.g. ,to run inside a terminal:
+-- hiding the other terminals widens it, and you do not enter it again, so WinEnter does not run.
+local function term_snapshot(win)
+  local buf = vim.api.nvim_win_get_buf(win)
+  local view = vim.api.nvim_win_call(win, vim.fn.winsaveview)
+  local last = vim.api.nvim_buf_line_count(buf)
+  return {
+    view = view,
+    view_last = last,
+    at_bottom = view.topline + vim.api.nvim_win_get_height(win) - 1 >= last,
+    anchor = term_anchor(buf, view),
+  }
+end
+
+-- a window to track: a terminal in Normal mode (the current one) or left in Normal mode (others)
+local function term_reading(win)
+  local buf = vim.api.nvim_win_get_buf(win)
+  if vim.bo[buf].buftype ~= "terminal" then
+    return false
+  end
+  if win == vim.api.nvim_get_current_win() then
+    return vim.fn.mode() ~= "t"
+  end
+  return vim.b[buf].term_left_normal == true
+end
+
+vim.api.nvim_create_autocmd({ "CursorMoved", "WinLeave" }, {
+  callback = function()
+    local win = vim.api.nvim_get_current_win()
+    if vim.bo.buftype == "terminal" and vim.fn.mode() ~= "t" then
+      vim.w[win].term_snap = term_snapshot(win)
+    end
+  end,
+})
+
+vim.api.nvim_create_autocmd("WinScrolled", {
+  callback = function()
+    for id, delta in pairs(vim.v.event) do
+      local win = tonumber(id)
+      if win and vim.api.nvim_win_is_valid(win) and delta.width == 0 and delta.height == 0 -- a scroll, not a resize
+        and not vim.w[win].term_holding and term_reading(win) then
+        vim.w[win].term_snap = term_snapshot(win)
+      end
+    end
+  end,
+})
+
+vim.api.nvim_create_autocmd("WinResized", {
+  callback = function()
+    for _, win in ipairs(vim.v.event.windows or {}) do
+      -- a hold still running (e.g. from WinEnter, terminal shown again) knows better than this
+      -- window's snapshot, unless you cancelled it by typing (e.g. ,to after moving around)
+      local running = holds[win] and not holds[win].cancelled
+      if vim.api.nvim_win_is_valid(win) and not running and term_reading(win) then
+        local buf = vim.api.nvim_win_get_buf(win)
+        local b = vim.b[buf]
+        -- a new window (terminal shown again) has no snapshot yet: use the one saved on WinLeave
+        local st = vim.w[win].term_snap
+          or (b.term_view and {
+            view = b.term_view,
+            at_bottom = b.term_at_bottom == true,
+            view_last = b.term_view_last or vim.api.nvim_buf_line_count(buf),
+            anchor = b.term_anchor,
+          })
+        if st then
+          hold_view(win, buf, st)
+        end
+      end
+    end
   end,
 })
 

@@ -159,12 +159,25 @@ end, { desc = "Copy git link" })
 -- Run shell code in the same terminal <c-/> uses (Snacks keys a terminal by cmd + cwd, so nil cmd
 -- and LazyVim.root() match it). That shell keeps running, so variables, cd, aliases and functions
 -- persist between runs. Focus stays on the code; <C-/> or <C-w>j to type in the terminal.
+-- Snacks keys a terminal by count AND cwd, so from a file in another project, count 1 would start
+-- a second "terminal 1" there (named term://1-<n>). Treat the number as global: reuse any shell
+-- terminal with it.
+local function term_by_count(n)
+  for _, term in ipairs(Snacks.terminal.list()) do
+    local info = vim.b[term.buf].snacks_terminal
+    if info and info.id == n and not info.cmd then -- shells only, not lazygit and other commands
+      return term
+    end
+  end
+end
+
 -- count: the count typed before the key, read at the start of the mapping, because input() and
 -- :normal inside the mapping reset v:count. 0 means terminal 2 (the one 2<C-/> opens).
 local function zsh_send(code, count)
-  local term = Snacks.terminal.get(nil, {
+  count = count > 0 and count or 2
+  local term = term_by_count(count) or Snacks.terminal.get(nil, {
     cwd = LazyVim.root(),
-    count = count > 0 and count or 2,
+    count = count,
     start_insert = false,
     win = { position = "bottom", size = 0.3, enter = false },
   })
@@ -245,12 +258,57 @@ vim.keymap.set("n", "<leader>tt", function()
   })
 end, { desc = "Terminals: pick" })
 
--- same terminals as 1<C-/> and 2<C-/>: snacks keys them by `count`
-for _, n in ipairs({ 1, 2 }) do
+-- Terminal N, the same one from any project (see term_by_count): open it, focus it, or hide it
+-- when it is the current window. Used by ,t1 ,t2 ,t3 and by N<C-/>, which replaces LazyVim's
+-- <C-/>: that one starts a separate terminal per project root (term://1-<n> names).
+local function term_toggle(n)
+  local term = term_by_count(n)
+  if not term then
+    return Snacks.terminal.focus(nil, { cwd = LazyVim.root(), count = n })
+  end
+  if vim.api.nvim_get_current_buf() == term.buf then
+    term:hide()
+  else
+    term:show():focus()
+  end
+end
+
+for _, n in ipairs({ 1, 2, 3 }) do
   vim.keymap.set({ "n", "t" }, "<leader>t" .. n, function()
-    Snacks.terminal.focus(nil, { cwd = LazyVim.root(), count = n })
+    term_toggle(n)
   end, { desc = "Terminal " .. n })
 end
+
+-- ,to: like :only, but for terminals. Text windows stay as they are; every terminal window is hidden
+-- except the current one (run from a terminal) or terminal 1 (run from a text window).
+vim.keymap.set("n", "<leader>to", function()
+  local keep = vim.api.nvim_get_current_buf()
+  if vim.bo[keep].buftype ~= "terminal" then
+    local t1 = term_by_count(1)
+    keep = t1 and t1.buf or -1
+  end
+  local snacks_term = {}
+  for _, term in ipairs(Snacks.terminal.list()) do
+    snacks_term[term.buf] = term
+  end
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local buf = vim.api.nvim_win_get_buf(win)
+    if vim.bo[buf].buftype == "terminal" and buf ~= keep and vim.api.nvim_win_is_valid(win) then
+      if snacks_term[buf] then
+        snacks_term[buf]:hide() -- the shell keeps running; <C-/> or ,tN shows it again
+      else
+        pcall(vim.api.nvim_win_close, win, false) -- a :terminal not made by snacks
+      end
+    end
+  end
+end, { desc = "Terminals: only this one (or terminal 1)" })
+
+vim.keymap.set({ "n", "t" }, "<C-/>", function()
+  term_toggle(vim.v.count1)
+end, { desc = "Terminal (count, default 1)" })
+vim.keymap.set({ "n", "t" }, "<C-_>", function() -- what some terminals send for <C-/>
+  term_toggle(vim.v.count1)
+end, { desc = "which_key_ignore" })
 
 -- Runs as one script (zsh <file>), so loops, heredocs and exit behave like a real run and the
 -- terminal gets a single command. Unsaved changes are written to a temp file.
@@ -281,3 +339,19 @@ end, {
 })
 
 vim.keymap.set({ "n", "i", "v", "t" }, "<F1>", function() set_theme() end, { desc = "Toggle catppuccin light and dark" })
+
+-- :Blink flashes the current window green for a moment, to find it on a busy screen
+vim.api.nvim_create_user_command("Blink", function()
+  vim.api.nvim_set_hl(0, "BlinkFlash", { bg = "#40a02b" }) -- set here: :colorscheme (,ub) clears it
+  local win = vim.api.nvim_get_current_win()
+  local saved = vim.wo[win].winhighlight
+  local flash = "Normal:BlinkFlash,NormalNC:BlinkFlash,EndOfBuffer:BlinkFlash,SignColumn:BlinkFlash"
+  vim.wo[win].winhighlight = (saved ~= "" and saved .. "," or "") .. flash
+  vim.defer_fn(function()
+    if vim.api.nvim_win_is_valid(win) then
+      vim.wo[win].winhighlight = saved
+    end
+  end, 150)
+end, { desc = "Flash the current window green" })
+-- replaces Ctrl-Q = visual block (Ctrl-V still does it) and insert-literal (Ctrl-V too)
+vim.keymap.set({ "n", "i", "v", "t" }, "<C-q>", "<Cmd>Blink<CR>", { desc = "Flash the current window green" })

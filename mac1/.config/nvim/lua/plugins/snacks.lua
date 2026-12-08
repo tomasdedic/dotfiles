@@ -16,8 +16,10 @@ end
 local function term_key(lhs, cmd)
   return {
     lhs,
-    function(self)
-      tmux_nav(cmd, self.win)
+    function()
+      -- current window, not self.win: when the terminal is zoomed (,wm) the key is pressed in the
+      -- zoom float, and the navigation must start there to keep the zoom
+      tmux_nav(cmd, vim.api.nvim_get_current_win())
     end,
     mode = { "n", "t" },
     expr = false, -- LazyVim sets expr=true; deep merge keeps it unless overridden -> E565
@@ -30,7 +32,9 @@ return {
     opts = {
       -- customize for code.siemens.com
       explorer = {},
-      image = { enabled = true },
+      -- image = { enabled = true },
+      -- image = { enabled = true, doc = { inline = false } }, -- float on cursor instead of inline
+      image = { enabled = false }, -- no images in markdown (also no mermaid, no image file viewer)
       -- zoom (<leader>wm, Ctrl-x) and zen open a float. lualine skips floats when it refreshes, so the
       -- float keeps a frozen copy of the winbar. Make it an expression, evaluated on every redraw.
       zen = {

@@ -4,9 +4,10 @@ tap "felixkratz/formulae"
 tap "gromgit/fuse"
 tap "jmespath/jmespath"
 tap "julien-cpsn/atac"
-tap "jundot/omlx", "https://github.com/jundot/omlx"
+tap "jundot/omlx", "https://github.com/jundot/omlx", trusted: true
 tap "nikitabobko/tap"
 tap "theseal/ssh-askpass"
+tap "zviratko/uplift", "https://github.com/zviratko/omlx-uplift", trusted: true
 # Generic-purpose lossless compression algorithm by Google
 brew "brotli"
 # Library for manipulating PNG images
@@ -116,7 +117,7 @@ brew "snappy"
 # Data serialization system
 brew "avro-c"
 # Cryptography and SSL/TLS Toolkit
-brew "openssl@3", link: true
+brew "openssl@3"
 # Interpreted, interactive, object-oriented programming language
 brew "python@3.12"
 # Microsoft Azure CLI 2.0
@@ -537,6 +538,8 @@ brew "luv"
 brew "node"
 # CLI for Node.js style checker and lint tool for Markdown files
 brew "markdownlint-cli"
+# Fast, flexible, config-based cli for linting Markdown/CommonMark files
+brew "markdownlint-cli2"
 # Cryptographic & SSL/TLS library
 brew "mbedtls"
 # Like sed, awk, cut, join & sort for name-indexed data such as CSV
@@ -699,6 +702,10 @@ brew "julien-cpsn/atac/atac"
 brew "jundot/omlx/omlx"
 # Passphrase dialog for use with OpenSSH in macOS
 brew "theseal/ssh-askpass/ssh-askpass"
+# LLM inference server (omlx) built from the local uplift dev-src branch
+brew "zviratko/uplift/omlx-dev", args: ["with-custom-kernel"], pin: true
+# Uplift dashboard: companion UI and metrics for oMLX
+brew "zviratko/uplift/omlx-uplift"
 # AeroSpace is an i3-like tiling window manager for macOS
 cask "nikitabobko/tap/aerospace", args: { appdir: "~/Applications" }
 # GPU-accelerated terminal emulator
@@ -713,7 +720,9 @@ cask "copyq"
 cask "displaylink"
 # Client for the Dropbox cloud storage service
 cask "dropbox"
+# Hack patched with Nerd Fonts developer icons
 cask "font-hack-nerd-font"
+# JetBrains Mono patched with Nerd Fonts developer icons
 cask "font-jetbrains-mono-nerd-font"
 # Terminal emulator that uses platform-native UI and GPU acceleration
 cask "ghostty", args: { appdir: "~/Applications" }

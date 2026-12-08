@@ -44,6 +44,7 @@ setopt NOSHAREHISTORY
 # Custom plugins may be added to ~/.oh-my-zsh/custom/plugins/
 
 plugins=(
+     fzf-tab
 	   vi-mode
      zsh-history-substring-search
      zsh-syntax-highlighting
@@ -55,6 +56,10 @@ plugins=(
      kube-ps1
      # zshmarks
      golang
+     oc
+     extract
+     you-should-use
+     aliases
 )
 
 # KUBE-PS1
@@ -101,7 +106,6 @@ export PATH="$HOME/bin:/opt/homebrew/opt/coreutils/libexec/gnubin:/usr/local/opt
 export FZF_LEGACY_KEYBINDINGS=0
 export FZF_TMUX=1
 
-[ -f ~/.fzf.zsh ] && source ~/.fzf.zsh
 # select files with tab and delete
 rmf() {
     ls -p | fzf -m | while read filename; do rm -rf $filename; done
@@ -164,7 +168,9 @@ eval "$(zoxide init zsh)"
 #DECSCUSR
 echo -e -n "\x1b[\x32 q" #changes to steady block cursor
 # . "$HOME/.cargo/env"
-HOMEBREW_NO_VERIFY_ATTESTATIONS=1
+export HOMEBREW_NO_VERIFY_ATTESTATIONS=1
+export HOMEBREW_CASK_OPTS="--appdir=~/Applications"
+
 # zprof #profiler output
 
 # bun completions
@@ -200,3 +206,4 @@ alias ansible-lint="ansible-lint -c ~/.config/ansible-lint"
 # Trigger auto_activate_venv function on directory change
 autoload -U add-zsh-hook
 add-zsh-hook chpwd auto_activate_venv
+alias glab='HTTPS_PROXY=socks5://localhost:11080 NO_PROXY=localhost,127.0.0.1 command glab'
