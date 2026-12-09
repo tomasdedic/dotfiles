@@ -44,6 +44,7 @@ setopt NOSHAREHISTORY
 # Custom plugins may be added to ~/.oh-my-zsh/custom/plugins/
 
 plugins=(
+     fzf-tab
 	   vi-mode
      zsh-history-substring-search
      zsh-syntax-highlighting
@@ -55,12 +56,29 @@ plugins=(
      kube-ps1
      # zshmarks
      golang
+     oc
+     extract
+     you-should-use
+     aliases
 )
 
 # KUBE-PS1
 export KUBE_PS1_BINARY=kubectl
 export KUBE_PS1_SYMBOL_ENABLE=false
 export KUBE_PS1_NS_ENABLE=true
+# Short cluster name in the prompt. `oc login` contexts are <namespace>/api-<cluster>-<domain>:<port>/<user>:
+# show only <cluster> (osv01), plus @<user> when it is not system:admin. The namespace is shown by
+# KUBE_PS1_NS_ENABLE anyway. Contexts in any other form are shown unchanged.
+_kube_ps1_short_cluster() {
+  local host=${${1#*/}%%[:/]*} user=${1##*/}
+  if [[ $1 == */* && $host == api-* ]]; then
+    host=${host#api-}
+    print -r -- ${host%%-*}${${user:#system:admin}:+@$user}
+  else
+    print -r -- $1
+  fi
+}
+KUBE_PS1_CLUSTER_FUNCTION=_kube_ps1_short_cluster
 
 # autosuggestion color: the default fg=8 is #424242 in Ghostty "Pencil Light",
 # the same as normal text, so use an explicit light gray
@@ -101,7 +119,6 @@ export PATH="$HOME/bin:/opt/homebrew/opt/coreutils/libexec/gnubin:/usr/local/opt
 export FZF_LEGACY_KEYBINDINGS=0
 export FZF_TMUX=1
 
-[ -f ~/.fzf.zsh ] && source ~/.fzf.zsh
 # select files with tab and delete
 rmf() {
     ls -p | fzf -m | while read filename; do rm -rf $filename; done
@@ -164,7 +181,9 @@ eval "$(zoxide init zsh)"
 #DECSCUSR
 echo -e -n "\x1b[\x32 q" #changes to steady block cursor
 # . "$HOME/.cargo/env"
-HOMEBREW_NO_VERIFY_ATTESTATIONS=1
+export HOMEBREW_NO_VERIFY_ATTESTATIONS=1
+export HOMEBREW_CASK_OPTS="--appdir=~/Applications"
+
 # zprof #profiler output
 
 # bun completions

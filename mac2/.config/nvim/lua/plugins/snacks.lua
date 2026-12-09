@@ -53,6 +53,10 @@ return {
         },
       },
       terminal = {
+        -- snacks' auto_insert enters terminal mode on every return, even if you left in Normal mode,
+        -- so the cursor flashed to the job cursor (e.g. pi's input line). WinEnter in
+        -- lua/config/autocmds.lua enters terminal mode only if you left it in terminal mode.
+        auto_insert = false,
         win = {
           wo = {
             winhighlight = "Normal:SnacksTerminalNormal,Visual:SnacksTerminalVisual,CursorLine:SnacksTerminalCursorLine",

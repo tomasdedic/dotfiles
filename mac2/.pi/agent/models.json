@@ -15,23 +15,57 @@
         {
           "id": "deepseek-v4.1-flash",
           "name": "Siemens DeepSeek v4.1 Flash",
-          "input": ["text", "image"],
+          "input": [
+            "text",
+            "image"
+          ],
           "contextWindow": 1048576,
           "maxTokens": 32768
         },
         {
           "id": "qwen-3.8-27b",
           "name": "Siemens Qwen 3.8 27B",
-          "input": ["text", "image"],
+          "input": [
+            "text",
+            "image"
+          ],
           "contextWindow": 262144,
           "maxTokens": 32768
         },
         {
           "id": "ministral-3-14b-instruct-2512",
           "name": "Siemens Ministral 3 14B Instruct",
-          "input": ["text", "image"],
+          "input": [
+            "text",
+            "image"
+          ],
           "contextWindow": 256000,
           "maxTokens": 16384
+        }
+      ]
+    },
+    "masterz": {
+      "name": "omlx.masterz",
+      "baseUrl": "https://omlx.masterz.jabberwocky.cz/v1",
+      "api": "openai-completions",
+      "apiKey": "!. $HOME/.zshapikeys >/dev/null 2>&1; printf %s \"$MASTERZJABBER_API_KEY\"",
+      "models": [
+        {
+          "id": "Qwen4-35B-A3B-oQ4e-mtp",
+          "name": "omlx Qwen4 35B (gwen4)",
+          "input": [
+            "text",
+            "image"
+          ],
+          "contextWindow": 131072,
+          "maxTokens": 16384,
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "reasoning": true
         }
       ]
     },
@@ -57,7 +91,10 @@
           "id": "gemma4:31b",
           "name": "gemma4:31b",
           "reasoning": false,
-          "input": ["text", "image"],
+          "input": [
+            "text",
+            "image"
+          ],
           "cost": {
             "input": 0,
             "output": 0,
